@@ -77,7 +77,7 @@ Finally, a record still tagged `Y` is tagged `N` ("No valid mailing address") if
 - It already has a Pipedrive Deal ID on file ("Existing Deal ID in NCOP") — checked before anything else.
 - Otherwise, its deal title, mailing address, phone number, Serial Number, or NCOP ID matches current or archived Pipedrive (address and phone are also checked against **C3**).
 - Email is **not** checked for NCOP.
-- **Company/Religious Institution pre-filter**: records whose `contact_type` is `COMPANY` or `RELIGIOUS INSTITUTION` (case/whitespace-insensitive, exact match) are dropped from the population at selection time, before any matching runs — they never appear in the output at all, excluded or otherwise.
+- **Company/Religious Institution pre-filter**: records whose `contact_type` is NULL (missing), `COMPANY` or `RELIGIOUS INSTITUTION` (case/whitespace-insensitive, exact match) are dropped from the population at selection time, before any matching runs — they never appear in the output at all, excluded or otherwise.
 - A record with no other match is tagged `N` ("No valid mailing address") if none of its three address sets has a street, city, and state all filled in.
 - **Owner-type override**: a record counts as an **Original Owner** — regardless of its raw `is_original` value — if `relationship_to_mo` is `MINERAL OWNER` or `SELF`, or `lead_type` contains `OWNER`. This override applies both to the Original Owners/Heirs/Both scope filter at selection time and to which output file (Original Owners vs. Heirs) a record is written to.
 - **Duplicate retagging among clean rows**: after all other matching, any record still tagged `Y` that shares the same `owner_name`, `contact_name`, `address`, `city`, and `state` as another clean record is retagged `N` ("Duplicate among clean NCOP rows..."), keeping only the lowest `ncop_id` in each duplicate group as the survivor. No rows are dropped — the retagged duplicates stay in the output with `duplicate_of_ncop_id` pointing to the row that was kept.
@@ -85,7 +85,7 @@ Finally, a record still tagged `Y` is tagged `N` ("No valid mailing address") if
 
 **Pooling Order** — same rule set and order as NCOP (existing Deal ID first, then deal title / address / phone / Serial Number / Pooling Order ID against current + archived Pipedrive, address and phone also checked against C3). Email is **not** checked. Same **Company/Religious Institution pre-filter** as NCOP applies, on `contact_type`. A record with no other match is tagged `N` ("No valid mailing address") if neither of its two address sets has a street, city, and state all filled in.
 
-**NTM** — a record is excluded if its deal title, mailing address, phone number, Serial Number, or Unique Database ID matches current or archived Pipedrive (address and phone also checked against C3). In addition, **all records sharing the same Contact ID are excluded together**: if one record in the group matches, every record in that group is tagged `N`, and only one record per group is kept in the selected county/state output — a row with a valid mailing address is preferred, then the lowest numeric `id`. If the kept record is still tagged `Y` but neither its owner-reported (`input_*`) nor mail-deliverable (`md_*`) address has a street, city, and state all filled in, it is tagged `N` ("No valid mailing address"). Email is **not** checked. Same **Company/Religious Institution pre-filter** as NCOP applies, on `contact_type`. Group matching and exclusion are computed across **all** of a contact's eligible counties/states, not just the ones selected for the current run — so a record can be excluded because of a match tied to a county/state you didn't select for this mailing.
+**NTM** — a record is excluded if its deal title, mailing address, phone number, Serial Number, or Unique Database ID matches current or archived Pipedrive (address and phone also checked against C3). In addition, **all records sharing the same Contact ID are excluded together**: if one record in the group matches, every record in that group is tagged `N`, and only one record per group is kept in the selected county/state output — a row with a valid mailing address is preferred, then the lowest numeric `id`. If the kept record is still tagged `Y` but neither its owner-reported (`input_*`) nor mail-deliverable (`md_*`) address has a street, city, and state all filled in, it is tagged `N` ("No valid mailing address"). Email is **not** checked. **Company/Religious Institution pre-filter**: records whose `contact_type` is `COMPANY` or `RELIGIOUS INSTITUTION` (case/whitespace-insensitive, exact match) are dropped before any matching runs; a blank or NULL `contact_type` is eligible. Group matching and exclusion are computed across **all** of a contact's eligible counties/states, not just the ones selected for the current run — so a record can be excluded because of a match tied to a county/state you didn't select for this mailing.
 
 **Deceased Owners (DEO)** — a record is excluded if:
 - It already has a Pipedrive Deal ID on file ("Existing Deal ID in DEO") — checked before anything else.
@@ -146,27 +146,194 @@ Each population also requires its own ID column in the archive, in addition to t
 
 ### Required population-source columns, by population
 
-Each population's own source (the local database table, or the uploaded export for Conversion Campaign) is also validated up front against a fixed column list — a run won't start if any are missing, except for the columns marked **optional** below, which aren't required and are simply carried through to the output when present.
+Each population's own source (the local database table, the DEO CSV export, or the uploaded export for Conversion Campaign) is also validated up front against a fixed column list — a run won't start if any are missing, except for the columns marked **optional**, which aren't required and are simply carried through to the output when present.
 
-**Bottoms Up** (`bottoms_up` table):
-`id`, `Category`, `contact_group_id`, `Serial Number`, `Owner`, `First Name`, `Middle Name`, `Last Name`, `County`, `State`, `Input: Address`, `Input: City`, `Input: State`, `Input: Zip Code` (optional), `md_address`, `md_city`, `md_state`, `phone1`–`phone5`
+In the tables below, **In output?** says whether the column appears in the **Cleanup** tab of the result file, and **Why it's needed** says what the cleanup uses it for. "Reference only" means the column is carried to the output but isn't used to decide the tag.
 
-**NCOP** (`ncop` table):
-`ncop_id`, `is_original`, `relationship_to_mo`, `lead_type`, `contact_type`, `deal_id`, `serial_number`, `first_name`, `last_name`, `owner_name`, `contact_name`, `combined_county`; three address sets — `address`/`city`/`state`, `address2`/`city2`/`state2`, `add_address1`/`add_address1_city`/`add_address1_state`; phones `cleaned_phone1`–`cleaned_phone4` and `phone_1`–`phone_5`
+#### Bottoms Up (`bottoms_up` table)
 
-**Pooling Order** (`pooling_order` table):
-`po_id`, `contact_type`, `deal_id`, `serial_number`, `lessor_owner`, `first_name`, `last_name`, `target_county`, `target_state`; two address sets — `address`/`city`/`state` and `add_address1`/`add_address1_city`/`add_address1_state`; phones `ph_phone1`–`ph_phone5`
+| Column | In output? | Why it's needed |
+|---|---|---|
+| `id` | Yes | Record ID. Matched against the BU Database ID of current and archived Pipedrive deals. |
+| `Category` | Yes | Selects the rows to clean: only rows in the category you pick are loaded. |
+| `contact_group_id` | Yes | Matched against the Contact Group ID of current and archived Pipedrive deals. Also groups records: if one record in a group matches, the rest of the group is tagged N, and only one row per group is kept. |
+| `Serial Number` | Yes | Matched against the Serial Number of current and archived Pipedrive deals. |
+| `Owner` | Yes | Builds the deal title (Owner + County, State) when `Last Name` is blank. |
+| `First Name` | Yes | Builds the deal title (First Name + Last Name + County, State) when `Last Name` is filled in. |
+| `Middle Name` | Yes | Reference only. |
+| `Last Name` | Yes | Builds the deal title with `First Name`. When blank, `Owner` is used instead. |
+| `County` | Yes | County part of the deal title. |
+| `State` | Yes | State part of the deal title. |
+| `Input: Address` | Yes | Street of the owner-reported address. Matched against the mailing addresses of current and archived Pipedrive contacts and the C3 opt-out list, and counted in the "No valid mailing address" check. |
+| `Input: City` | Yes | City of the owner-reported address (used as `Input: Address`). |
+| `Input: State` | Yes | State of the owner-reported address (used as `Input: Address`). |
+| `Input: Zip Code` (optional) | Yes, when present | Reference only. |
+| `md_address` | Yes | Street of the mail-deliverable address. Matched against the mailing addresses of current and archived Pipedrive contacts and the C3 opt-out list, and counted in the "No valid mailing address" check. |
+| `md_city` | Yes | City of the mail-deliverable address (used as `md_address`). |
+| `md_state` | Yes | State of the mail-deliverable address (used as `md_address`). |
+| `phone1` | Yes | Matched against the phone numbers of current and archived Pipedrive contacts and the C3 opt-out list. |
+| `phone2` | Yes | Same as `phone1`. |
+| `phone3` | Yes | Same as `phone1`. |
+| `phone4` | Yes | Same as `phone1`. |
+| `phone5` | Yes | Same as `phone1`. |
 
-**NTM** (`ntm` table):
-`id`, `contact_id`, `full_name`, `first_name`, `middle_name`, `last_name`, `contact_type`, `target_county`, `target_state`, `serial_number`, `old_serial_number`; raw address `input_address`/`input_city`/`input_state`/`input_postalcode` (optional); `md_address`/`md_city`/`md_state`/`md_postalcode` (optional); phones `phone1`–`phone6`
+#### NCOP (`ncop` table)
 
-**Deceased Owners (DEO)** (`deo` table in a SQLite `.db`, or a DEO CSV export with the same columns):
-`deo_id`, `deo_serial_number`, `owner`, `budb_id`, `contact_group_id`, `corrected_contact_type`, `executor_heir_trustee_name`, `relationship_to_mo`, `ownerhsip_portion`, `combined_counties_from_all_sources`, `first_name`, `last_name`, `serial_number`, `deal_id`; three address sets — `input_address`/`input_city`/`input_state`, `md_address`/`md_city`/`md_state`, and `recorded_address`; phones `phone1`–`phone5`
+| Column | In output? | Why it's needed |
+|---|---|---|
+| `ncop_id` | Yes | Record ID. Matched against the NCOP ID of current and archived Pipedrive deals. Among duplicate clean rows, the lowest `ncop_id` is the one kept. |
+| `is_original` | Yes | Owner type: `Y` = Original Owner, `N` = Heir. Decides which rows your Original Owners / Heirs / Both selection loads and which output file each row goes to. |
+| `relationship_to_mo` | Yes | Owner-type override: `MINERAL OWNER` or `SELF` makes the row an Original Owner. |
+| `lead_type` | Yes | Owner-type override: a value containing `OWNER` makes the row an Original Owner. |
+| `contact_type` | Yes | Eligibility filter: rows whose `contact_type` is NULL (missing), `COMPANY` or `RELIGIOUS INSTITUTION` are removed before the cleanup starts. |
+| `deal_id` | Yes | A row that already has a Deal ID is tagged N ("Existing Deal ID in NCOP") before any other check. |
+| `serial_number` | Yes | Matched against the Serial Number of current and archived Pipedrive deals. |
+| `first_name` | Yes | Builds a second deal title (first_name + last_name + County, State). |
+| `last_name` | Yes | Builds a second deal title with `first_name`. |
+| `owner_name` | Yes | Builds the deal title (owner_name + County, State). Also compared in the duplicate check among clean rows. |
+| `contact_name` | Yes | Compared in the duplicate check among clean rows. |
+| `combined_county` | Yes | One deal title is built for each county listed. Format: `County, ST \| County, ST`. |
+| `address` | Yes | Street of address set 1. Matched against the mailing addresses of current and archived Pipedrive contacts and the C3 opt-out list, counted in the "No valid mailing address" check, and compared in the duplicate check. |
+| `city` | Yes | City of address set 1 (used as `address`). |
+| `state` | Yes | State of address set 1 (used as `address`). |
+| `address2` | Yes | Street of address set 2. Matched against the mailing addresses of current and archived Pipedrive contacts and the C3 opt-out list, and counted in the "No valid mailing address" check. |
+| `city2` | Yes | City of address set 2 (used as `address2`). |
+| `state2` | Yes | State of address set 2 (used as `address2`). |
+| `add_address1` | Yes | Street of address set 3. Matched against the mailing addresses of current and archived Pipedrive contacts and the C3 opt-out list, and counted in the "No valid mailing address" check. |
+| `add_address1_city` | Yes | City of address set 3 (used as `add_address1`). |
+| `add_address1_state` | Yes | State of address set 3 (used as `add_address1`). |
+| `cleaned_phone1` | Yes | Matched against the phone numbers of current and archived Pipedrive contacts and the C3 opt-out list. |
+| `cleaned_phone2` | Yes | Same as `cleaned_phone1`. |
+| `cleaned_phone3` | Yes | Same as `cleaned_phone1`. |
+| `cleaned_phone4` | Yes | Same as `cleaned_phone1`. |
+| `phone_1` | Yes | Same as `cleaned_phone1`. |
+| `phone_2` | Yes | Same as `cleaned_phone1`. |
+| `phone_3` | Yes | Same as `cleaned_phone1`. |
+| `phone_4` | Yes | Same as `cleaned_phone1`. |
+| `phone_5` | Yes | Same as `cleaned_phone1`. |
 
-A DEO CSV export may use these headers in place of the `deo` table names: `full_name` for `owner`; `budb_serial_number` for `serial_number`; `source_address`/`source_city`/`source_state` for `input_address`/`input_city`/`input_state`; `md_address1` for `md_address`; `ownership_portion` for `ownerhsip_portion`. Other columns in the export are ignored. `deo_id` must be unique and non-blank, and `combined_counties_from_all_sources` must list `County, ST` entries separated by `|`.
+#### Pooling Order (`pooling_order` table)
 
-**Conversion Campaign / Sales Recycled** (uploaded export, or the live Pipedrive download when using that source):
-`Deal - ID`, `Deal - Title`, `Deal - Pipeline`, `Deal - Stage`, `Deal - Owner`, `Deal - Value`, `Deal - Deal created`, `Deal - Deal Status`, `Deal - Deal Summary`, `Deal - Unique Database ID`, `Deal - BU Database ID`, `Deal - NCOP ID`, `Deal - Pooling Order ID`, `Deal - Contact Group ID`, `Deal - Serial Number`, `Deal - Contact person`, `Deal - County`, `Deal - County (Old)`, `Deal - Last RVM Date`, `Deal - Marketing Medium`, `Person - Mailing Address`, `Person - Phone - Home`, `Person - Phone - Mobile`, `Person - Phone - Other`, `Person - Phone - Work`, `Person - Email - Home`, `Person - Email - Other`, `Person - Email - Work`. Of these, only the ID columns, `Deal - Title`, the address, and the phone/email columns feed the matching rules above — the rest (pipeline, stage, owner, value, dates, etc.) are carried through for display only.
+| Column | In output? | Why it's needed |
+|---|---|---|
+| `po_id` | Yes | Record ID. Matched against the Pooling Order ID of current and archived Pipedrive deals. |
+| `contact_type` | Yes | Eligibility filter: rows whose `contact_type` is NULL (missing), `COMPANY` or `RELIGIOUS INSTITUTION` are removed before the cleanup starts. |
+| `deal_id` | Yes | A row that already has a Deal ID is tagged N ("Existing Deal ID in PO") before any other check. |
+| `serial_number` | Yes | Matched against the Serial Number of current and archived Pipedrive deals. |
+| `lessor_owner` | Yes | Builds the deal title (lessor_owner + County, State). |
+| `first_name` | Yes | Builds a second deal title (first_name + last_name + County, State). |
+| `last_name` | Yes | Builds a second deal title with `first_name`. |
+| `target_county` | Yes | County part of the deal title. It can list several counties; one title is built for each. |
+| `target_state` | Yes | State part of the deal title. |
+| `address` | Yes | Street of address set 1. Matched against the mailing addresses of current and archived Pipedrive contacts and the C3 opt-out list, and counted in the "No valid mailing address" check. |
+| `city` | Yes | City of address set 1 (used as `address`). |
+| `state` | Yes | State of address set 1 (used as `address`). |
+| `add_address1` | Yes | Street of address set 2. Matched against the mailing addresses of current and archived Pipedrive contacts and the C3 opt-out list, and counted in the "No valid mailing address" check. |
+| `add_address1_city` | Yes | City of address set 2 (used as `add_address1`). |
+| `add_address1_state` | Yes | State of address set 2 (used as `add_address1`). |
+| `ph_phone1` | Yes | Matched against the phone numbers of current and archived Pipedrive contacts and the C3 opt-out list. |
+| `ph_phone2` | Yes | Same as `ph_phone1`. |
+| `ph_phone3` | Yes | Same as `ph_phone1`. |
+| `ph_phone4` | Yes | Same as `ph_phone1`. |
+| `ph_phone5` | Yes | Same as `ph_phone1`. |
+
+#### NTM (`ntm` table)
+
+| Column | In output? | Why it's needed |
+|---|---|---|
+| `id` | Yes | Record ID; must be a unique whole number. Matched against the Unique Database ID of current and archived Pipedrive deals. Also the tie-breaker (lowest `id`) when one row is kept per contact. |
+| `contact_id` | Yes | Groups records of the same contact: if one record matches, the whole group is tagged N, and only one row per contact is kept in the output. |
+| `full_name` | Yes | Builds the deal title (full_name + County, State). |
+| `first_name` | Yes | Builds a second deal title (first_name + last_name + County, State). |
+| `middle_name` | Yes | Reference only. |
+| `last_name` | Yes | Builds a second deal title with `first_name`. |
+| `contact_type` | Yes | Eligibility filter: rows whose `contact_type` is `COMPANY` or `RELIGIOUS INSTITUTION` are removed before the cleanup starts. A blank or NULL `contact_type` is eligible. |
+| `target_county` | Yes | County part of the deal title. Also decides which rows go to the output, based on your county/state selection. |
+| `target_state` | Yes | State part of the deal title. Also decides which rows go to the output, based on your county/state selection. |
+| `serial_number` | Yes | Matched against the Serial Number of current and archived Pipedrive deals. |
+| `old_serial_number` | Yes | Matched against the Serial Number of current and archived Pipedrive deals. |
+| `input_address` | Yes | Street of the owner-reported address. Matched against the mailing addresses of current and archived Pipedrive contacts and the C3 opt-out list, and counted in the "No valid mailing address" check. |
+| `input_city` | Yes | City of the owner-reported address (used as `input_address`). |
+| `input_state` | Yes | State of the owner-reported address (used as `input_address`). |
+| `input_postalcode` (optional) | Yes, when present | Reference only. |
+| `md_address` | Yes | Street of the mail-deliverable address. Matched against the mailing addresses of current and archived Pipedrive contacts and the C3 opt-out list, and counted in the "No valid mailing address" check. |
+| `md_city` | Yes | City of the mail-deliverable address (used as `md_address`). |
+| `md_state` | Yes | State of the mail-deliverable address (used as `md_address`). |
+| `md_postalcode` (optional) | Yes, when present | Reference only. |
+| `phone1` | Yes | Matched against the phone numbers of current and archived Pipedrive contacts and the C3 opt-out list. |
+| `phone2` | Yes | Same as `phone1`. |
+| `phone3` | Yes | Same as `phone1`. |
+| `phone4` | Yes | Same as `phone1`. |
+| `phone5` | Yes | Same as `phone1`. |
+| `phone6` | Yes | Same as `phone1`. |
+
+#### Deceased Owners (DEO) (`deo` table in a SQLite `.db`, or a DEO CSV export)
+
+A DEO CSV export needs the same columns as the `deo` table. It may use the header in the **CSV export may use** column in place of the `deo` table name. Other columns in the export are ignored.
+
+| Column | CSV export may use | In output? | Why it's needed |
+|---|---|---|---|
+| `deo_id` | | Yes | Record ID; must be unique and not blank. Links each row to its Match Details. |
+| `deo_serial_number` | | Yes | Matched (with `serial_number`) against the Serial Number of current and archived Pipedrive deals. |
+| `serial_number` | `budb_serial_number` | No | Matched (with `deo_serial_number`) against the Serial Number of current and archived Pipedrive deals. |
+| `owner` | `full_name` | Yes | Builds the deal title (owner + County, State). |
+| `first_name` | | No | Builds a second deal title (first_name + last_name + County, State). |
+| `last_name` | | No | Builds a second deal title with `first_name`. |
+| `corrected_contact_type` | | Yes | Eligibility filter: rows with `COMPANY`, `RELIGIOUS INSTITUTION`, `DUPLICATE` or `ESTATE - HEIRS NOT FOUND` are removed before the cleanup starts. Blank is eligible. |
+| `executor_heir_trustee_name` | | Yes | Reference only. |
+| `relationship_to_mo` | | Yes | Reference only. |
+| `ownerhsip_portion` | `ownership_portion` | Yes, as `ownership_portion` | Reference only. |
+| `deal_id` | | Yes, as `existing_deal_id` | A row that already has a Deal ID is tagged N ("Existing Deal ID in DEO") before any other check. |
+| `budb_id` | | Yes | Matched against the BU Database ID of current and archived Pipedrive deals; a match skips the remaining checks, like an existing Deal ID. Multiple values are separated by `\|`. |
+| `contact_group_id` | | Yes | Matched against the Contact Group ID of current and archived Pipedrive deals. |
+| `combined_counties_from_all_sources` | | Yes | One deal title is built for each county listed. Format: `County, ST \| County, ST`. |
+| `input_address` | `source_address` | No | Street of the owner-reported address. Matched against the mailing addresses of current and archived Pipedrive contacts and the C3 opt-out list. |
+| `input_city` | `source_city` | No | City of the owner-reported address (used as `input_address`). |
+| `input_state` | `source_state` | No | State of the owner-reported address (used as `input_address`). |
+| `md_address` | `md_address1` | No | Street of the skip-traced address. Matched against the mailing addresses of current and archived Pipedrive contacts and the C3 opt-out list. |
+| `md_city` | | No | City of the skip-traced address (used as `md_address`). |
+| `md_state` | | No | State of the skip-traced address (used as `md_address`). |
+| `recorded_address` | | Yes | The actual mailing address. Matched against the mailing addresses of current and archived Pipedrive contacts and the C3 opt-out list; a row with no recorded address is tagged N ("No valid mailing address"). |
+| `phone1` | | No | Matched against the phone numbers of current and archived Pipedrive contacts and the C3 opt-out list. |
+| `phone2` | | No | Same as `phone1`. |
+| `phone3` | | No | Same as `phone1`. |
+| `phone4` | | No | Same as `phone1`. |
+| `phone5` | | No | Same as `phone1`. |
+
+#### Conversion Campaign / Sales Recycled (uploaded export, or the live Pipedrive download)
+
+Each deal is compared against the *other* current and archived Pipedrive deals; its own Deal ID is left out of the comparison.
+
+| Column | In output? | Why it's needed |
+|---|---|---|
+| `Deal - ID` | Yes | Record ID; one row per deal. Used to leave the deal's own record out of the comparison. |
+| `Deal - Title` | Yes | Reference only. |
+| `Deal - Pipeline` | Yes | Reference only. |
+| `Deal - Stage` | Yes | Reference only. |
+| `Deal - Owner` | Yes | Reference only. |
+| `Deal - Value` | Yes | Reference only. |
+| `Deal - Deal created` | Yes | Reference only. |
+| `Deal - Deal Status` | Yes | Reference only. |
+| `Deal - Deal Summary` | Yes | Reference only. |
+| `Deal - Unique Database ID` | Yes | Matched against the Unique Database ID of other current and archived Pipedrive deals. |
+| `Deal - BU Database ID` | Yes | Matched against the BU Database ID of other current and archived Pipedrive deals. |
+| `Deal - NCOP ID` | Yes | Matched against the NCOP ID of other current and archived Pipedrive deals. |
+| `Deal - Pooling Order ID` | Yes | Matched against the Pooling Order ID of other current and archived Pipedrive deals. |
+| `Deal - Contact Group ID` | Yes | Matched against the Contact Group ID of other current and archived Pipedrive deals. |
+| `Deal - Serial Number` | Yes | Matched against the Serial Number of other current and archived Pipedrive deals. |
+| `Deal - Contact person` | Yes | Reference only. |
+| `Deal - County` | Yes | Reference only. |
+| `Deal - County (Old)` | Yes | Reference only. |
+| `Deal - Last RVM Date` | Yes | Reference only. |
+| `Deal - Marketing Medium` | Yes | Reference only. |
+| `Person - Mailing Address` | Yes | Matched against the mailing addresses of other current and archived Pipedrive contacts and the C3 opt-out list; a deal with a blank mailing address is tagged N ("No valid mailing address"). |
+| `Person - Phone - Home` | Yes | Matched against the phone numbers of other current and archived Pipedrive contacts and the C3 opt-out list. |
+| `Person - Phone - Mobile` | Yes | Same as `Person - Phone - Home`. |
+| `Person - Phone - Other` | Yes | Same as `Person - Phone - Home`. |
+| `Person - Phone - Work` | Yes | Same as `Person - Phone - Home`. |
+| `Person - Email - Home` | Yes | Matched against the email addresses of other current and archived Pipedrive contacts and the C3 opt-out list. |
+| `Person - Email - Other` | Yes | Same as `Person - Email - Home`. |
+| `Person - Email - Work` | Yes | Same as `Person - Email - Home`. |
 
 ---
 
