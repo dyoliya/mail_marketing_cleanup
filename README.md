@@ -6,7 +6,7 @@ It takes a mailing population (Bottoms Up, NCOP, Pooling Order, NTM, Deceased Ow
 
 ---
 
-![Version](https://img.shields.io/badge/version-1.2.0-ffab4c?style=for-the-badge&logo=python&logoColor=white)
+![Version](https://img.shields.io/badge/version-1.3.0-ffab4c?style=for-the-badge&logo=python&logoColor=white)
 ![Python](https://img.shields.io/badge/python-3.11%2B-273946?style=for-the-badge&logo=python&logoColor=ffab4c)
 ![Status](https://img.shields.io/badge/status-active-273946?style=for-the-badge&logo=github&logoColor=ffab4c)
 
@@ -160,8 +160,10 @@ Each population's own source (the local database table, or the uploaded export f
 **NTM** (`ntm` table):
 `id`, `contact_id`, `full_name`, `first_name`, `middle_name`, `last_name`, `contact_type`, `target_county`, `target_state`, `serial_number`, `old_serial_number`; raw address `input_address`/`input_city`/`input_state`/`input_postalcode` (optional); `md_address`/`md_city`/`md_state`/`md_postalcode` (optional); phones `phone1`–`phone6`
 
-**Deceased Owners (DEO)** (`deo` table):
-`deo_id`, `deo_serial_number`, `owner`, `sum_of_all_offers`, `budb_id`, `contact_group_id`, `corrected_contact_type`, `executor_heir_trustee_name`, `relationship_to_mo`, `ownerhsip_portion`, `combined_counties_from_all_sources`, `first_name`, `last_name`, `all_counties`, `serial_number`, `deal_id`; three address sets — `input_address`/`input_city`/`input_state`, `md_address`/`md_city`/`md_state`, and `recorded_address`; phones `phone1`–`phone5`
+**Deceased Owners (DEO)** (`deo` table in a SQLite `.db`, or a DEO CSV export with the same columns):
+`deo_id`, `deo_serial_number`, `owner`, `budb_id`, `contact_group_id`, `corrected_contact_type`, `executor_heir_trustee_name`, `relationship_to_mo`, `ownerhsip_portion`, `combined_counties_from_all_sources`, `first_name`, `last_name`, `serial_number`, `deal_id`; three address sets — `input_address`/`input_city`/`input_state`, `md_address`/`md_city`/`md_state`, and `recorded_address`; phones `phone1`–`phone5`
+
+A DEO CSV export may use these headers in place of the `deo` table names: `full_name` for `owner`; `budb_serial_number` for `serial_number`; `source_address`/`source_city`/`source_state` for `input_address`/`input_city`/`input_state`; `md_address1` for `md_address`; `ownership_portion` for `ownerhsip_portion`. Other columns in the export are ignored. `deo_id` must be unique and non-blank, and `combined_counties_from_all_sources` must list `County, ST` entries separated by `|`.
 
 **Conversion Campaign / Sales Recycled** (uploaded export, or the live Pipedrive download when using that source):
 `Deal - ID`, `Deal - Title`, `Deal - Pipeline`, `Deal - Stage`, `Deal - Owner`, `Deal - Value`, `Deal - Deal created`, `Deal - Deal Status`, `Deal - Deal Summary`, `Deal - Unique Database ID`, `Deal - BU Database ID`, `Deal - NCOP ID`, `Deal - Pooling Order ID`, `Deal - Contact Group ID`, `Deal - Serial Number`, `Deal - Contact person`, `Deal - County`, `Deal - County (Old)`, `Deal - Last RVM Date`, `Deal - Marketing Medium`, `Person - Mailing Address`, `Person - Phone - Home`, `Person - Phone - Mobile`, `Person - Phone - Other`, `Person - Phone - Work`, `Person - Email - Home`, `Person - Email - Other`, `Person - Email - Work`. Of these, only the ID columns, `Deal - Title`, the address, and the phone/email columns feed the matching rules above — the rest (pipeline, stage, owner, value, dates, etc.) are carried through for display only.

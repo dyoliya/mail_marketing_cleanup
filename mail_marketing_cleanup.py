@@ -3009,6 +3009,7 @@ def execute_po(config, ready, result_folder):
 # DEO carries its own already-matched deal_id/budb_id, a corrected_contact_type
 # eligibility filter distinct from contact_type, and its own recorded_address as
 # the actual address used for mailing. No category, scope, grouping, or dedup.
+DEO_POPULATION = 'Deceased Owners (DEO)'
 DEO_ADDRESS_SETS = {
     'input_address_set': ('input_address', 'input_city', 'input_state'),
     'md_address_set': ('md_address', 'md_city', 'md_state'),
@@ -3016,22 +3017,64 @@ DEO_ADDRESS_SETS = {
 }
 DEO_PHONE_COLS = [f'phone{i}' for i in range(1, 6)]
 DEO_DISPLAY_COLS = [
-    'deo_id', 'deo_serial_number', 'owner', 'sum_of_all_offers', 'budb_id', 'contact_group_id',
+    'deo_id', 'deo_serial_number', 'owner', 'budb_id', 'contact_group_id',
     'corrected_contact_type', 'executor_heir_trustee_name', 'relationship_to_mo',
     'ownerhsip_portion', 'recorded_address', 'combined_counties_from_all_sources',
 ]
 DEO_COLS = (
     DEO_DISPLAY_COLS
-    + ['first_name', 'last_name', 'all_counties', 'contact_group_id',
+    + ['first_name', 'last_name', 'contact_group_id',
        'serial_number', 'budb_id', 'deal_id']
     + [c for cols in DEO_ADDRESS_SETS.values() for c in cols if c != 'recorded_address']
     + DEO_PHONE_COLS
 )
 # NULL/blank corrected_contact_type is eligible; only these explicit values are excluded.
+DEO_EXCLUDED_TYPES = ('COMPANY', 'RELIGIOUS INSTITUTION', 'DUPLICATE', 'ESTATE - HEIRS NOT FOUND')
 DEO_WHERE = (
-    "UPPER(TRIM(COALESCE(corrected_contact_type, ''))) NOT IN "
-    "('COMPANY', 'RELIGIOUS INSTITUTION', 'DUPLICATE', 'ESTATE - HEIRS NOT FOUND')"
+    "UPPER(TRIM(COALESCE(corrected_contact_type, ''))) NOT IN ("
+    + ', '.join(f"'{value}'" for value in DEO_EXCLUDED_TYPES) + ')'
 )
+# A DEO CSV export carries the same columns as the deo table; these export
+# headers are accepted in place of the deo table's names.
+DEO_CSV_ALIASES = {
+    'owner': ('full_name',),
+    'serial_number': ('budb_serial_number',),
+    'input_address': ('source_address',),
+    'input_city': ('source_city',),
+    'input_state': ('source_state',),
+    'md_address': ('md_address1',),
+    'ownerhsip_portion': ('ownership_portion',),
+}
+
+
+def is_deo_csv(path):
+    return Path(path).suffix.lower() == '.csv'
+
+
+def read_deo_csv(path):
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError('Select the DEO SQLite .db file or a DEO CSV export.')
+    frame = pd.read_csv(path, dtype=str, encoding='utf-8-sig', keep_default_na=False)
+    frame.columns = [str(column).strip() for column in frame.columns]
+    for column, aliases in DEO_CSV_ALIASES.items():
+        if column in frame.columns:
+            continue
+        alias = next((name for name in aliases if name in frame.columns), None)
+        if alias is not None:
+            frame = frame.rename(columns={alias: column})
+    require_columns(frame.columns, DEO_COLS, 'DEO CSV')
+    ids = frame['deo_id'].str.strip()
+    if ids.eq('').any():
+        raise ValueError(f'DEO CSV: {int(ids.eq("").sum()):,} row(s) have a blank deo_id.')
+    duplicated = ids[ids.duplicated()].unique()
+    if len(duplicated):
+        raise ValueError('DEO CSV: deo_id must be unique; repeated: ' + ', '.join(duplicated[:10]))
+    eligible = ~frame['corrected_contact_type'].str.strip().str.upper().isin(DEO_EXCLUDED_TYPES)
+    frame = frame.loc[eligible].copy()
+    frame['deo_id'] = frame['deo_id'].str.strip()
+    order = pd.to_numeric(frame['deo_id'], errors='coerce')
+    return frame.loc[order.sort_values(kind='stable').index].reset_index(drop=True)
 
 
 def deo_budb_id_tokens(value):
@@ -3067,7 +3110,7 @@ def deo_titles(row):
             or not re.fullmatch(r'[A-Z]{2}', state)
         ):
             raise ValueError(
-                f"DEO {row.get('deo_id', '')}: invalid all_counties "
+                f"DEO {row.get('deo_id', '')}: invalid combined_counties_from_all_sources "
                 f"entry {entry!r}. Expected 'County, ST' separated by pipes."
             )
 
@@ -3082,6 +3125,14 @@ def deo_titles(row):
 
 
 def validate_deo_db(path, _selected_filter=None):
+    if is_deo_csv(path):
+        count = len(read_deo_csv(path))
+        if not count:
+            raise ValueError('No eligible DEO records found.')
+        print(f'DEO ready: {count:,} rows from CSV. Source is read-only.')
+        return count
+    if Path(path).suffix.lower() != '.db':
+        raise ValueError('Select the DEO SQLite .db file or a DEO CSV export.')
     with contextlib.closing(open_db(path)) as con:
         columns = [row[1] for row in con.execute('PRAGMA table_info(deo)')]
         require_columns(columns, DEO_COLS, 'deo table')
@@ -3221,19 +3272,26 @@ def cleanup_deo(df, ready):
 
 
 def execute_deo(config, ready, result_folder):
-    with contextlib.closing(open_db(config['db'])) as con:
-        chunks, loaded = [], 0
-        for chunk in pd.read_sql_query(
-            f'SELECT * FROM deo WHERE {DEO_WHERE} ORDER BY deo_id',
-            con, chunksize=25000,
-        ):
-            chunks.append(chunk)
-            loaded += len(chunk)
-            print(f'Reading DEO: {loaded:,} / {ready["count"]:,} rows...')
+    if is_deo_csv(config['db']):
+        chunks = [read_deo_csv(config['db'])]
+        loaded = len(chunks[0])
+        print(f'Reading DEO CSV: {loaded:,} / {ready["count"]:,} rows...')
+        if not loaded:
+            chunks = []
+    else:
+        with contextlib.closing(open_db(config['db'])) as con:
+            chunks, loaded = [], 0
+            for chunk in pd.read_sql_query(
+                f'SELECT * FROM deo WHERE {DEO_WHERE} ORDER BY deo_id',
+                con, chunksize=25000,
+            ):
+                chunks.append(chunk)
+                loaded += len(chunk)
+                print(f'Reading DEO: {loaded:,} / {ready["count"]:,} rows...')
     if not chunks:
         raise ValueError('No DEO rows remain. Check references again.')
     if ready['fingerprints'] != fingerprints(config):
-        raise ValueError('The database changed while reading. Check references again.')
+        raise ValueError('The population source changed while reading. Check references again.')
     result = cleanup_deo(pd.concat(chunks, ignore_index=True), ready)
     date = datetime.now(ZoneInfo('America/Chicago')).strftime('%Y%m%d')
     # Cleanup tab shows only DEO's own identity/offer/ownership/address columns plus

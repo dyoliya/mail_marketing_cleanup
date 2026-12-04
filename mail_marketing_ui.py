@@ -101,6 +101,7 @@ class CleanupApp(ctk.CTk):
         self.last_reference_refresh = 0
         self.reference_details = {}
         self.ntm_output_locations = ()
+        self.path_captions = {}
         self.pipedrive_downloaded_at = None
         self.status_icons = {name: self.make_status_icon(name) for name in ('ready', 'attention', 'working', 'pending')}
         self.vars = {key: tk.StringVar(value=value) for key, value in {
@@ -160,15 +161,23 @@ class CleanupApp(ctk.CTk):
         return widget
 
     def path_row(self, parent, row, title, key, folder=False, db=False, open_button=False):
-        self.label(parent, title, 12, True, anchor='w').grid(row=row, column=0, sticky='w', pady=(8, 5))
+        caption = self.label(parent, title, 12, True, anchor='w')
+        caption.grid(row=row, column=0, sticky='w', pady=(8, 5))
+        self.path_captions[key] = caption
         strip = ctk.CTkFrame(parent, fg_color='transparent')
         strip.grid(row=row+1, column=0, sticky='ew')
         strip.grid_columnconfigure(0, weight=1)
         field = self.entry(strip, key)
         field.grid(row=0, column=0, sticky='ew', padx=(0, 8))
+        def file_types():
+            if not db:
+                return [('CSV or Excel', '*.csv *.xlsx *.xls')]
+            if self.vars['population'].get() == backend.DEO_POPULATION:
+                return [('SQLite database or CSV', '*.db *.csv')]
+            return [('SQLite database', '*.db')]
         def browse():
             selected = filedialog.askdirectory() if folder else filedialog.askopenfilename(
-                filetypes=[('SQLite database', '*.db')] if db else [('CSV or Excel', '*.csv *.xlsx *.xls')])
+                filetypes=file_types())
             if selected:
                 self.vars[key].set(selected)
         self.button(strip, 'Browse', browse, width=76).grid(row=0, column=1)
@@ -511,6 +520,10 @@ class CleanupApp(ctk.CTk):
         else:
             self.campaign_frame.grid_remove()
             self.population_db_frame.grid()
+        self.path_captions['db'].configure(
+            text='Population database or CSV' if population == backend.DEO_POPULATION
+            else 'Population database'
+        )
 
         supported = bool(settings['validate'] and settings['execute'])
         supplied = (
